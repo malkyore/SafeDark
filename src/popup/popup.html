@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="popup.css" />
+    <title>SafeDark</title>
+  </head>
+  <body>
+    <header class="row header">
+      <h1>SafeDark</h1>
+      <label class="switch" title="Toggle SafeDark on/off (Alt+Shift+D)">
+        <input type="checkbox" id="enabled" />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="field">
+      <label for="theme">Theme <span id="themeScope" class="scope"></span></label>
+      <div class="theme-row">
+        <select id="theme"></select>
+        <button id="favoriteToggle" class="icon-btn" type="button" title="Add or remove favorite">☆</button>
+      </div>
+      <div id="themePreview" class="swatches" title="Theme preview"></div>
+      <div id="favoriteThemes" class="favorite-themes"></div>
+      <div class="theme-actions">
+        <button id="themeDefault" class="mini" type="button">Set as default</button>
+        <button id="themeReset" class="mini" type="button">Use default</button>
+      </div>
+    </section>
+
+    <section class="field">
+      <label for="accentColor">Accent</label>
+      <div class="accent-row">
+        <input type="color" id="accentColor" />
+        <button id="accentReset" class="mini" type="button">Theme accent</button>
+      </div>
+    </section>
+
+    <section class="field">
+      <label for="backgroundImages">Background images</label>
+      <select id="backgroundImages">
+        <option value="preserve">Preserve</option>
+        <option value="tint">Tint</option>
+        <option value="dim">Dim</option>
+        <option value="theme">Replace</option>
+      </select>
+    </section>
+
+    <section class="field compact-row">
+      <label class="check"><input type="checkbox" id="strictMedia" /> Strict media preserve</label>
+      <label class="check"><input type="checkbox" id="readerComfort" /> Reader comfort</label>
+    </section>
+
+    <section class="field site">
+      <div>
+        <div class="site-label">This site</div>
+        <div id="siteHost" class="site-host">—</div>
+      </div>
+      <button id="siteToggle" class="btn" type="button">Disable here</button>
+    </section>
+
+    <details class="field advanced">
+      <summary>Theme files &amp; site CSS</summary>
+      <div class="theme-actions">
+        <button id="exportThemes" class="mini" type="button">Export</button>
+        <button id="importThemes" class="mini" type="button">Import</button>
+      </div>
+      <input id="themeFile" type="file" accept="application/json,.json" hidden />
+      <label for="siteFixup" class="fixup-label">Site CSS</label>
+      <textarea id="siteFixup" rows="4" spellcheck="false"></textarea>
+      <button id="saveFixup" class="mini full" type="button">Save site CSS</button>
+    </details>
+
+    <footer class="row footer">
+      <button id="openOptions" class="link" type="button">More settings &amp; schedule</button>
+    </footer>
+
+    <script src="../common/logic.js"></script>
+    <script src="../common/themes.js"></script>
+    <script src="../common/build-css.js"></script>
+    <script src="../common/settings.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
