@@ -100,8 +100,10 @@ web-ext lint     # checks for AMO / Manifest issues
 
 ## Known limitations
 
-- Sites that are *already* dark may still be restyled — add them to the blocklist
-  ("Disable here").
+- Sites that are *already* dark are largely left alone: their dark backgrounds are
+  kept and their already-readable text is never recolored. Theming still adjusts
+  links/borders/controls, so use the blocklist ("Disable here") if you want such a
+  site fully untouched.
 - **Closed** shadow roots are inaccessible to extensions and are not themed.
 - `::before` / `::after` pseudo-element backgrounds can't be rewritten per-element;
   use a per-site CSS fixup if a decorative pseudo needs adjusting.
@@ -110,6 +112,16 @@ web-ext lint     # checks for AMO / Manifest issues
   skipped, so some illustrations keep their original color.
 - The engine reads computed styles from the live page, but it does not fetch remote
   stylesheets or make network requests.
+
+## Reporting a broken page
+
+The popup's **"Report a display problem"** (under *Theme files & site CSS*) scans the
+current page for hard-to-read (low-contrast) elements and saves a single **local** HTML
+file — an automatic SafeDark on/off screenshot comparison plus the diagnostic data
+embedded inline. No manual screenshots, no network request, and no page text or personal
+data is captured. Testers double-click the file to review it, then attach it to a bug
+report. The embedded data format (and how to interpret it) is documented in
+[DIAGNOSTIC_FORMAT.md](DIAGNOSTIC_FORMAT.md).
 
 ## Testing
 

@@ -799,20 +799,27 @@
     if (fg) {
       if (el.matches && el.matches("a, a *")) {
         setOverride(el, ATTRS.color, "--safedark-color-override", currentPalette.link);
-      } else if (isVivid(fg)) {
-        // Preserve semantic text color (syntax tokens, colored labels), shifting its
-        // lightness only as far as needed to stay readable on the themed background.
-        setOverride(el, ATTRS.color, "--safedark-color-override", ensureReadable(fg, effectiveBgLum(el)));
       } else {
-        // Neutral text: pick whichever palette ink reads best on the effective bg, so
-        // text over a preserved light surface doesn't get forced to invisible light.
         const bgLum = effectiveBgLum(el);
-        const useText =
-          contrastRatio(luminance(hexToRgb(currentPalette.text)), bgLum) >=
-          contrastRatio(luminance(hexToRgb(currentPalette.background)), bgLum)
-            ? currentPalette.text
-            : currentPalette.background;
-        setOverride(el, ATTRS.color, "--safedark-color-override", useText);
+        // Only recolor text that is NOT already readable on its themed background.
+        // Leaving already-readable text untouched is what keeps sites that are
+        // *already dark* working: their light-on-dark text stays as the site made
+        // it, instead of being flipped into the background color (invisible).
+        if (contrastRatio(luminance(fg), bgLum) < 4.5) {
+          if (isVivid(fg)) {
+            // Preserve a semantic hue (syntax token, colored label); only shift its
+            // lightness far enough to become readable.
+            setOverride(el, ATTRS.color, "--safedark-color-override", ensureReadable(fg, bgLum));
+          } else {
+            // Neutral text: pick whichever palette ink contrasts best with the bg.
+            const useText =
+              contrastRatio(luminance(hexToRgb(currentPalette.text)), bgLum) >=
+              contrastRatio(luminance(hexToRgb(currentPalette.background)), bgLum)
+                ? currentPalette.text
+                : currentPalette.background;
+            setOverride(el, ATTRS.color, "--safedark-color-override", useText);
+          }
+        }
       }
     }
 
@@ -1057,6 +1064,23 @@
     // `settings` covers theme/options/master/blocklist changes; `_tick` is the
     // background's poke at schedule boundaries.
     if (changes.settings || changes._tick) refresh();
+  });
+
+  // The popup's "Report a display problem" briefly removes theming so it can grab a
+  // before/after screenshot pair, then restores it. Done in-page (no settings write)
+  // so it only affects this tab and self-heals on the next refresh if anything fails.
+  browser.runtime.onMessage.addListener((msg) => {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "safedark:capture-revert") {
+      removeStyle();
+      // Resolve after two frames so the un-themed page has actually painted.
+      return new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve({ ok: true })))
+      );
+    }
+    if (msg.type === "safedark:capture-restore") {
+      return refresh().then(() => ({ ok: true }), () => ({ ok: false }));
+    }
   });
 
   refresh();

@@ -321,3 +321,27 @@ body.off .header {
   opacity: 1;
   pointer-events: auto;
 }
+
+.report {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.report-status {
+  margin-top: 6px;
+  min-height: 14px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.report-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.report-status.warn {
+  color: #f0a85a;
+}

@@ -70,6 +70,20 @@
       <label for="siteFixup" class="fixup-label">Site CSS</label>
       <textarea id="siteFixup" rows="4" spellcheck="false"></textarea>
       <button id="saveFixup" class="mini full" type="button">Save site CSS</button>
+
+      <div class="report">
+        <label class="check"><input type="checkbox" id="reportScramble" checked /> Scramble identifying data (recommended)</label>
+        <button id="reportPage" class="mini full" type="button">Report a display problem</button>
+        <div id="reportStatus" class="report-status" role="status"></div>
+        <p class="report-hint">
+          Saves one local HTML file (no network): an automatic SafeDark on/off
+          screenshot comparison plus a list of low-contrast / hard-to-read elements
+          on this page — no manual screenshots needed. It flags any identifying
+          patterns it finds (emails, numbers, tokens) and, when scrambling is on,
+          replaces URL paths, titles, ids and classes with same-shape gibberish — so
+          the file is safe to share.
+        </p>
+      </div>
     </details>
 
     <footer class="row footer">

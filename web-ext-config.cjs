@@ -4,5 +4,5 @@
 // and the built/signed .xpi — only the actual extension files should ship to AMO.
 // Applies to `web-ext lint`, `web-ext build`, and `web-ext sign`.
 module.exports = {
-  ignoreFiles: ["test/**", "web-ext-config.cjs"],
+  ignoreFiles: ["test/**", "web-ext-config.cjs", "*.md"],
 };
