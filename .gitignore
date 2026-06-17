@@ -1,0 +1,14 @@
+# Build / signing output (web-ext build & web-ext sign land here)
+web-ext-artifacts/
+*.xpi
+*.zip
+
+# Dependencies (if web-ext is ever installed locally instead of globally)
+node_modules/
+
+# AMO API credentials — never commit these
+.env
+*.secret
+
+# macOS
+.DS_Store
