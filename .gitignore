@@ -2,6 +2,7 @@
 web-ext-artifacts/
 *.xpi
 *.zip
+.amo-upload-uuid
 
 # Dependencies (if web-ext is ever installed locally instead of globally)
 node_modules/

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SafeDark",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Apply comfortable local themes to websites. No network requests, no telemetry, no remote code.",
 
   "browser_specific_settings": {
