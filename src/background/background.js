@@ -128,6 +128,11 @@ browser.runtime.onInstalled.addListener(async () => {
   if (!existing[SafeDark.SETTINGS_KEY]) {
     await browser.storage.local.set({ [SafeDark.SETTINGS_KEY]: SafeDark.DEFAULTS });
   }
+  // Force a clean re-registration on install/update/reload. A persisted
+  // (persistAcrossSessions) content script can otherwise keep serving the
+  // PREVIOUS code on fresh page loads even after the add-on's files change, so
+  // an "updated" extension would still theme refreshes with stale logic.
+  await browser.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] }).catch(() => {});
   await reconcile();
 });
 

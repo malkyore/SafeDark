@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SafeDark torture test</title>
+    <!--
+      SafeDark torture test page
+      ==========================
+      A single page that packs every theming failure class SafeDark has to handle.
+      Open it WITH the extension on a real http(s) origin (the content script only
+      runs on http/https, not file://). Serve the folder and load over localhost:
+
+          cd "Dark reader Plugin/test"
+          python3 -m http.server 8000
+          # then visit http://localhost:8000/torture.html
+
+      Each section has a "PASS =" note describing the correct themed result so you
+      can eyeball regressions. Toggle the extension (Alt+Shift+D) to compare.
+    -->
+    <style>
+      :root {
+        /* Site design tokens — SafeDark's generic var list does NOT know these. */
+        --brand: #6d28d9;
+        --site-bg: #ffffff;
+        --site-fg: #111827;
+        --site-card: #f4f4f5;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: var(--site-bg);
+        color: var(--site-fg);
+        line-height: 1.5;
+      }
+      header.hero {
+        /* GRADIENT background with NO background-color — the classic gap. */
+        background-image: linear-gradient(135deg, #f0f9ff 0%, #e0e7ff 50%, #fce7f3 100%);
+        padding: 40px 24px;
+        text-align: center;
+      }
+      header.hero h1 {
+        margin: 0 0 8px;
+        font-size: 28px;
+      }
+      main {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: 24px;
+        display: grid;
+        gap: 24px;
+      }
+      section {
+        background: var(--site-card);
+        border: 1px solid #e5e7eb;
+        border-radius: 12px;
+        padding: 20px;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+      }
+      h2 {
+        margin-top: 0;
+        font-size: 18px;
+      }
+      .note {
+        font-size: 12px;
+        color: #6b7280;
+        background: #fffbeb;
+        border-left: 3px solid #f59e0b;
+        padding: 6px 10px;
+        margin: 8px 0 16px;
+        border-radius: 4px;
+      }
+      a {
+        color: #1d4ed8;
+      }
+      /* Vivid brand buttons / badges (should keep their identity). */
+      .btn {
+        border: 0;
+        border-radius: 8px;
+        padding: 10px 16px;
+        color: #fff;
+        font-weight: 600;
+        cursor: pointer;
+        margin: 4px 6px 4px 0;
+      }
+      .btn.green {
+        background: #16a34a;
+      }
+      .btn.red {
+        background: #dc2626;
+      }
+      .btn.brand {
+        background: var(--brand);
+      }
+      .btn.gradient {
+        background: linear-gradient(90deg, #2563eb, #7c3aed);
+      }
+      .badge {
+        display: inline-block;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        color: #fff;
+      }
+      .badge.ok {
+        background: #15803d;
+      }
+      .badge.warn {
+        background: #b45309;
+      }
+      .badge.err {
+        background: #b91c1c;
+      }
+      .alert {
+        border-radius: 8px;
+        padding: 12px 14px;
+        margin: 8px 0;
+      }
+      .alert.info {
+        background: #dbeafe;
+        color: #1e3a8a;
+        border: 1px solid #93c5fd;
+      }
+      .alert.danger {
+        background: #fee2e2;
+        color: #7f1d1d;
+        border: 1px solid #fca5a5;
+      }
+      /* Transparent element sitting on a colored parent (contrast trap). */
+      .colored-parent {
+        background: #fef08a; /* light yellow */
+        padding: 16px;
+        border-radius: 8px;
+      }
+      .transparent-child {
+        background: transparent;
+        padding: 8px;
+      }
+      .dark-parent {
+        background: #0b3d2e; /* already-dark green */
+        padding: 16px;
+        border-radius: 8px;
+        color: #d1fae5;
+      }
+      /* Syntax-highlight-style code block (colors must survive). */
+      pre.code {
+        background: #f6f8fa;
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+        padding: 14px;
+        overflow: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      .tok-kw {
+        color: #cf222e;
+      }
+      .tok-str {
+        color: #0a3069;
+      }
+      .tok-num {
+        color: #0550ae;
+      }
+      .tok-fn {
+        color: #8250df;
+      }
+      .tok-com {
+        color: #6e7781;
+        font-style: italic;
+      }
+      /* Diff colors (semantic green/red). */
+      .diff .add {
+        background: #e6ffec;
+        color: #1a7f37;
+      }
+      .diff .del {
+        background: #ffebe9;
+        color: #cf222e;
+      }
+      /* Pseudo-element decoration (cannot be attribute-rewritten). */
+      .pseudo-bar {
+        position: relative;
+        padding-left: 14px;
+      }
+      .pseudo-bar::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 2px;
+        bottom: 2px;
+        width: 6px;
+        border-radius: 3px;
+        background: #f59e0b;
+      }
+      form .row {
+        margin: 8px 0;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      input,
+      textarea,
+      select {
+        padding: 8px 10px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        font: inherit;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        border: 1px solid #e5e7eb;
+        padding: 8px 10px;
+        text-align: left;
+      }
+      thead th {
+        background: #f1f5f9;
+      }
+      .swatch {
+        display: inline-block;
+        width: 60px;
+        height: 24px;
+        border-radius: 4px;
+        vertical-align: middle;
+      }
+      .token-styled {
+        /* Styled purely through the site's own custom property. */
+        background: var(--site-card);
+        color: var(--brand);
+        border: 2px solid var(--brand);
+        padding: 8px 12px;
+        border-radius: 8px;
+        display: inline-block;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        font-size: 12px;
+        color: #6b7280;
+      }
+      iframe {
+        width: 100%;
+        height: 150px;
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="hero">
+      <h1>SafeDark Torture Test</h1>
+      <p>Every section below targets a specific theming failure mode.</p>
+    </header>
+
+    <main>
+      <section>
+        <h2>1. Gradient header (above)</h2>
+        <div class="note">
+          PASS = the hero band darkens to a theme surface and its text is readable.
+          FAIL = hero stays bright/pastel with invisible light text.
+        </div>
+        <p>The page header uses a <code>linear-gradient</code> with no background-color.</p>
+      </section>
+
+      <section>
+        <h2>2. Vivid brand buttons</h2>
+        <div class="note">
+          PASS = buttons stay recognizably green/red/purple (darkened is fine), text
+          stays readable. FAIL = all buttons become the same flat gray.
+        </div>
+        <button class="btn green">Subscribe</button>
+        <button class="btn red">Delete</button>
+        <button class="btn brand">Brand</button>
+        <button class="btn gradient">Gradient button</button>
+      </section>
+
+      <section>
+        <h2>3. Status badges &amp; alerts</h2>
+        <div class="note">
+          PASS = badge/alert hues survive (green/amber/red, blue/red). FAIL = all
+          become neutral gray and lose meaning.
+        </div>
+        <p>
+          <span class="badge ok">Passing</span>
+          <span class="badge warn">Pending</span>
+          <span class="badge err">Failed</span>
+        </p>
+        <div class="alert info">Info: your changes were saved.</div>
+        <div class="alert danger">Danger: this action cannot be undone.</div>
+      </section>
+
+      <section>
+        <h2>4. Contrast traps</h2>
+        <div class="note">
+          PASS = both blocks have readable text. FAIL = text vanishes on the light
+          yellow block (forced light text on a light bg).
+        </div>
+        <div class="colored-parent">
+          <div class="transparent-child">
+            Transparent child on a <strong>light yellow</strong> parent. This text
+            must stay dark/readable.
+          </div>
+        </div>
+        <div class="dark-parent">
+          Transparent-ish content on an <strong>already-dark</strong> green parent.
+          This should keep light text and not get re-lightened to mud.
+        </div>
+      </section>
+
+      <section>
+        <h2>5. Syntax-highlighted code</h2>
+        <div class="note">
+          PASS = keyword/string/number/function/comment colors remain distinct and
+          readable on a dark code surface. FAIL = every token becomes one flat color.
+        </div>
+        <pre class="code"><span class="tok-com">// fetch and total prices</span>
+<span class="tok-kw">async function</span> <span class="tok-fn">total</span>(ids) {
+  <span class="tok-kw">const</span> res = <span class="tok-kw">await</span> <span class="tok-fn">fetch</span>(<span class="tok-str">"/api/prices"</span>);
+  <span class="tok-kw">const</span> data = <span class="tok-kw">await</span> res.<span class="tok-fn">json</span>();
+  <span class="tok-kw">return</span> ids.<span class="tok-fn">reduce</span>((a, id) =&gt; a + data[id], <span class="tok-num">0</span>);
+}</pre>
+      </section>
+
+      <section>
+        <h2>6. Diff colors</h2>
+        <div class="note">PASS = add lines read green, del lines read red.</div>
+        <pre class="code diff"><span class="add">+ const total = sum(prices);</span>
+<span class="del">- const total = prices.length;</span></pre>
+      </section>
+
+      <section>
+        <h2>7. Pseudo-element decoration</h2>
+        <div class="note">
+          KNOWN-HARD = the amber bar is a <code>::before</code> and cannot be attribute
+          rewritten. It is acceptable if it keeps its color; text must stay readable.
+        </div>
+        <p class="pseudo-bar">A callout with a colored left bar drawn via ::before.</p>
+      </section>
+
+      <section>
+        <h2>8. Custom-property-driven component</h2>
+        <div class="note">
+          PASS = readable. This element is colored only through the site's own
+          <code>--brand</code> / <code>--site-card</code> tokens, which SafeDark's
+          generic var list does not target.
+        </div>
+        <span class="token-styled">Styled via site CSS variables</span>
+      </section>
+
+      <section>
+        <h2>9. Shadow DOM component</h2>
+        <div class="note">
+          PASS = the boxed component below is themed (dark surface, readable text).
+          FAIL = it stays bright white — content script never entered the shadow root.
+        </div>
+        <shadow-card>
+          <span slot="title">Slotted light-DOM title</span>
+        </shadow-card>
+        <nested-shadow-host></nested-shadow-host>
+      </section>
+
+      <section>
+        <h2>10. Same-origin iframe</h2>
+        <div class="note">
+          PASS = the iframe content themes too (allFrames injection). FAIL = white box.
+        </div>
+        <iframe src="iframe-child.html" title="child"></iframe>
+      </section>
+
+      <section>
+        <h2>11. srcdoc iframe</h2>
+        <div class="note">
+          KNOWN-HARD = about:srcdoc frames are often not matched by content scripts;
+          this documents whether they get themed.
+        </div>
+        <iframe
+          title="srcdoc"
+          srcdoc="<body style='font-family:sans-serif;background:#fff;color:#111'><p>srcdoc iframe content</p><a href='#'>link</a></body>"
+        ></iframe>
+      </section>
+
+      <section>
+        <h2>12. Forms &amp; controls</h2>
+        <div class="note">PASS = inputs are dark with readable text/placeholder.</div>
+        <form>
+          <div class="row">
+            <input type="text" placeholder="Search…" />
+            <input type="email" placeholder="you@example.com" />
+            <select>
+              <option>Choose…</option>
+              <option>Option A</option>
+            </select>
+          </div>
+          <div class="row">
+            <textarea rows="2" placeholder="Notes"></textarea>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" checked /> Checkbox</label>
+            <label><input type="radio" name="r" checked /> Radio</label>
+            <button type="button">Plain button</button>
+          </div>
+        </form>
+      </section>
+
+      <section>
+        <h2>13. Table</h2>
+        <div class="note">PASS = header/cells themed, borders visible, text readable.</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Color</th>
+              <th>Swatch</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Emerald</td>
+              <td><span class="swatch" style="background:#10b981"></span></td>
+              <td><span class="badge ok">OK</span></td>
+            </tr>
+            <tr>
+              <td>Rose</td>
+              <td><span class="swatch" style="background:#f43f5e"></span></td>
+              <td><span class="badge err">No</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>14. Media (must be left alone)</h2>
+        <div class="note">
+          PASS = the photo and inline SVG illustration are NOT inverted/dimmed; the
+          small inline icon may be recolored to match text.
+        </div>
+        <figure>
+          <img
+            alt="gradient sample"
+            width="120"
+            height="80"
+            src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='80'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23f97316'/><stop offset='1' stop-color='%23db2777'/></linearGradient></defs><rect width='120' height='80' fill='url(%23g)'/></svg>"
+          />
+          <figcaption>An &lt;img&gt; (should not be themed)</figcaption>
+        </figure>
+        <p>
+          Inline icon:
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 2 15 9l7 .5-5.3 4.6L18.5 21 12 17l-6.5 4 1.8-6.9L2 9.5 9 9z"
+            />
+          </svg>
+          (small, may follow text color)
+        </p>
+      </section>
+
+      <section>
+        <h2>15. Dynamically inserted content</h2>
+        <div class="note">
+          PASS = the appended card is themed within a moment (MutationObserver path).
+        </div>
+        <div id="dyn-target"></div>
+        <button id="dyn-btn" class="btn brand">Append a card</button>
+      </section>
+    </main>
+
+    <script>
+      // --- Shadow DOM components ------------------------------------------------
+      class ShadowCard extends HTMLElement {
+        connectedCallback() {
+          const root = this.attachShadow({ mode: "open" });
+          root.innerHTML = `
+            <style>
+              .box {
+                background: #ffffff;
+                color: #111827;
+                border: 1px solid #e5e7eb;
+                border-radius: 10px;
+                padding: 16px;
+                font-family: system-ui, sans-serif;
+              }
+              a { color: #1d4ed8; }
+              .pill { background: #16a34a; color:#fff; padding:2px 8px; border-radius:999px; font-size:12px; }
+            </style>
+            <div class="box">
+              <h3><slot name="title">Shadow card</slot></h3>
+              <p>I live inside an <strong>open shadow root</strong>.
+              <span class="pill">shadow badge</span></p>
+              <p><a href="#">A link inside shadow DOM</a></p>
+            </div>`;
+        }
+      }
+      customElements.define("shadow-card", ShadowCard);
+
+      class NestedShadowHost extends HTMLElement {
+        connectedCallback() {
+          const root = this.attachShadow({ mode: "open" });
+          const inner = document.createElement("div");
+          inner.attachShadow({ mode: "open" }).innerHTML = `
+            <style>
+              .deep { background:#fff; color:#111; border:1px dashed #999; padding:12px; border-radius:8px; font-family:sans-serif;}
+            </style>
+            <div class="deep">Nested shadow root (shadow inside shadow).</div>`;
+          root.appendChild(inner);
+        }
+      }
+      customElements.define("nested-shadow-host", NestedShadowHost);
+
+      // --- Dynamic insertion ---------------------------------------------------
+      document.getElementById("dyn-btn").addEventListener("click", () => {
+        const el = document.createElement("div");
+        el.className = "colored-parent";
+        el.style.marginTop = "12px";
+        el.innerHTML =
+          '<strong>Dynamically inserted</strong> card with a <a href="#">link</a> and a <span class="badge ok">badge</span>.';
+        document.getElementById("dyn-target").appendChild(el);
+      });
+    </script>
+  </body>
+</html>

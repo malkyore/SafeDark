@@ -46,13 +46,6 @@
     "math",
     'input[type="image"]',
   ].join(",");
-  const BRAND_SELECTOR = [
-    "[class*='logo' i]",
-    "[id*='logo' i]",
-    "[aria-label*='logo' i]",
-    "[class*='brand' i]",
-    "[id*='brand' i]",
-  ].join(",");
   const CONTROL_SELECTOR = [
     "input:not([type='image'])",
     "textarea",
@@ -147,6 +140,14 @@
   let currentMode = NS.getThemeMode(NS.DEFAULTS);
   const currentHost = location.hostname;
   const themedElements = new Set();
+  // Per-pass memo of the luminance an element's themed background ends up with, so
+  // contrast-aware text decisions don't re-walk/recompute the same ancestors.
+  let bgLumCache = new WeakMap();
+  // The last CSS we applied, plus shadow-root bookkeeping (see ensureShadowStyle).
+  let currentCss = "";
+  const shadowRoots = new Set();
+  const shadowObservers = [];
+  let sharedSheet = null;
 
   function getStyleEl() {
     let el = document.getElementById(STYLE_ID);
@@ -162,8 +163,92 @@
     return el;
   }
 
+  function supportsAdopted() {
+    return typeof CSSStyleSheet !== "undefined" && "replaceSync" in CSSStyleSheet.prototype;
+  }
+
+  // One constructable stylesheet shared by every open shadow root. Updating its
+  // text re-styles all of them at once; the --safedark-* custom properties set on
+  // the document :root inherit across shadow boundaries, so only the rules need to
+  // be adopted here, not the variable definitions.
+  function getSharedSheet() {
+    if (!sharedSheet && supportsAdopted()) {
+      try {
+        sharedSheet = new CSSStyleSheet();
+      } catch (e) {
+        sharedSheet = null;
+      }
+    }
+    return sharedSheet;
+  }
+
+  function setSharedSheetCss(css) {
+    const sheet = getSharedSheet();
+    if (sheet) {
+      try {
+        sheet.replaceSync(css);
+        return;
+      } catch (e) {
+        // fall through to <style> clones
+      }
+    }
+    for (const root of shadowRoots) {
+      try {
+        const s = root.querySelector && root.querySelector("style[data-safedark]");
+        if (s) s.textContent = css;
+      } catch (e) {}
+    }
+  }
+
   function applyCss(css) {
+    currentCss = css;
     getStyleEl().textContent = css;
+    setSharedSheetCss(css);
+  }
+
+  function ensureShadowStyle(root) {
+    if (!root) return;
+    const sheet = getSharedSheet();
+    try {
+      if (sheet && Array.isArray(root.adoptedStyleSheets)) {
+        if (!root.adoptedStyleSheets.includes(sheet)) {
+          root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+        }
+        return;
+      }
+    } catch (e) {}
+    try {
+      if (root.querySelector && !root.querySelector("style[data-safedark]")) {
+        const s = document.createElement("style");
+        s.setAttribute("data-safedark", "");
+        s.textContent = currentCss;
+        root.appendChild(s);
+      }
+    } catch (e) {}
+  }
+
+  function observeShadow(root) {
+    if (!root || shadowRoots.has(root)) return;
+    shadowRoots.add(root);
+    ensureShadowStyle(root);
+    try {
+      const mo = new MutationObserver((mutations) => {
+        if (isApplying) return;
+        for (const m of mutations) {
+          for (const node of m.addedNodes) {
+            if (node.nodeType === 1) scanSoon(node);
+          }
+          if (m.type === "attributes" && m.target.nodeType === 1) scanSoon(m.target);
+        }
+      });
+      mo.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["style", "class"],
+      });
+      shadowObservers.push(mo);
+    } catch (e) {}
   }
 
   function parseColor(value) {
@@ -215,16 +300,113 @@
     return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
   }
 
-  function isMedia(el) {
-    return el.matches && (el.matches(MEDIA_SELECTOR) || el.closest("math"));
+  function clamp(n, min, max) {
+    return Math.max(min, Math.min(max, n));
   }
 
-  function isBrandCritical(el) {
-    if (!el.matches || isTextEntry(el)) return false;
-    if (!el.matches("svg, img, picture, [style*='background' i]")) return false;
-    if (el.matches(BRAND_SELECTOR)) return true;
-    const parentLink = el.closest("a, [role='link']");
-    return Boolean(parentLink && parentLink.matches(BRAND_SELECTOR));
+  function hexToRgb(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ""));
+    if (!m) return { r: 0, g: 0, b: 0 };
+    const n = parseInt(m[1], 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+
+  function rgbToHex(c) {
+    const h = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, "0");
+    return "#" + h(c.r) + h(c.g) + h(c.b);
+  }
+
+  function rgbToHsl(c) {
+    const r = c.r / 255;
+    const g = c.g / 255;
+    const b = c.b / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    let h = 0;
+    let s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h /= 6;
+    }
+    return { h, s, l };
+  }
+
+  function hslToRgb(hsl) {
+    const { h, s, l } = hsl;
+    if (s === 0) return { r: l * 255, g: l * 255, b: l * 255 };
+    const hue = (p, q, t) => {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    return {
+      r: hue(p, q, h + 1 / 3) * 255,
+      g: hue(p, q, h) * 255,
+      b: hue(p, q, h - 1 / 3) * 255,
+    };
+  }
+
+  function chroma(c) {
+    return Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+  }
+
+  // A "vivid" color carries brand/semantic meaning (a colored button, a syntax
+  // token, a status badge) rather than being a neutral gray/black/white. SafeDark
+  // keeps these instead of flattening them into the theme's neutral surfaces.
+  function isVivid(c) {
+    return Boolean(c) && chroma(c) > 40;
+  }
+
+  function contrastRatio(l1, l2) {
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  // Keep a vivid background's hue but pull its lightness into the current mode's
+  // range, so a bright brand color becomes a usable dark surface (or vice versa).
+  function adaptBrandBg(c) {
+    const hsl = rgbToHsl(c);
+    if (currentMode === "dark") {
+      hsl.l = clamp(hsl.l, 0.16, 0.42);
+      hsl.s = Math.min(hsl.s, 0.85);
+    } else {
+      hsl.l = clamp(hsl.l, 0.6, 0.9);
+    }
+    return rgbToHex(hslToRgb(hsl));
+  }
+
+  // Keep a vivid text color's hue but shift its lightness until it has enough
+  // contrast against the background it will actually sit on. This preserves syntax
+  // highlighting and colored labels without leaving them unreadable.
+  function ensureReadable(c, bgLum) {
+    const hsl = rgbToHsl(c);
+    let rgb = c;
+    let guard = 0;
+    const dir = currentMode === "dark" ? 1 : -1;
+    while (contrastRatio(luminance(rgb), bgLum) < 4.5 && guard < 14) {
+      hsl.l = clamp(hsl.l + dir * 0.05, 0, 1);
+      rgb = hslToRgb(hsl);
+      guard += 1;
+    }
+    return rgbToHex(rgb);
+  }
+
+  function hasGradient(cs) {
+    const bi = cs.backgroundImage;
+    return Boolean(bi) && bi !== "none" && /gradient\(/i.test(bi);
+  }
+
+  function isMedia(el) {
+    return el.matches && (el.matches(MEDIA_SELECTOR) || el.closest("math"));
   }
 
   function elementSize(el) {
@@ -236,7 +418,6 @@
 
   function isSvgIcon(el) {
     if (!el.matches || !el.matches("svg")) return false;
-    if (isBrandCritical(el)) return false;
     const label = [
       el.getAttribute("aria-label"),
       el.getAttribute("role"),
@@ -259,27 +440,82 @@
     return currentSettings.backgroundImages || "preserve";
   }
 
+  // The concrete CSS property each override controls. We write these inline with
+  // `!important` (not via a stylesheet rule) because inline important declarations
+  // win the author cascade no matter how specific a site's own `!important` rule is
+  // — the only reliable way to force a theme onto stubborn widgets/cards.
+  const VAR_PROPS = {
+    "--safedark-bg-override": "background-color",
+    "--safedark-color-override": "color",
+    "--safedark-border-override": "border-color",
+    "--safedark-outline-override": "outline-color",
+    "--safedark-shadow-override": "box-shadow",
+  };
+
+  // Remember an element's own inline value for any property we overwrite, so
+  // disabling SafeDark (or switching themes) restores the page exactly.
+  const originalInline = new WeakMap();
+
+  function setInlineImportant(el, prop, value) {
+    let saved = originalInline.get(el);
+    if (!saved) {
+      saved = {};
+      originalInline.set(el, saved);
+    }
+    if (!(prop in saved)) {
+      saved[prop] = {
+        value: el.style.getPropertyValue(prop),
+        priority: el.style.getPropertyPriority(prop),
+      };
+    }
+    if (el.style.getPropertyValue(prop) !== value || el.style.getPropertyPriority(prop) !== "important") {
+      el.style.setProperty(prop, value, "important");
+    }
+  }
+
+  function restoreInline(el) {
+    const saved = originalInline.get(el);
+    if (!saved) return;
+    for (const prop in saved) {
+      const o = saved[prop];
+      if (o.value) el.style.setProperty(prop, o.value, o.priority);
+      else el.style.removeProperty(prop);
+    }
+    originalInline.delete(el);
+  }
+
   function setOverride(el, attr, varName, value) {
     if (!el.hasAttribute(attr)) el.setAttribute(attr, "");
-    if (varName && el.style.getPropertyValue(varName) !== value) {
-      el.style.setProperty(varName, value);
+    if (varName) {
+      if (el.style.getPropertyValue(varName) !== value) {
+        el.style.setProperty(varName, value);
+      }
+      const prop = VAR_PROPS[varName];
+      if (prop && value) setInlineImportant(el, prop, value);
     }
     themedElements.add(el);
   }
 
   function setTransparentBackground(el) {
     if (!el.hasAttribute(ATTRS.transparentBg)) el.setAttribute(ATTRS.transparentBg, "");
+    setInlineImportant(el, "background-color", "transparent");
+    setInlineImportant(el, "border-color", "transparent");
     themedElements.add(el);
   }
 
   function clearElement(el) {
     for (const attr of Object.values(ATTRS)) el.removeAttribute(attr);
     for (const name of VARS) el.style.removeProperty(name);
+    restoreInline(el);
   }
 
   function clearThemedElements() {
     for (const el of themedElements) {
-      if (el && el.nodeType === 1) clearElement(el);
+      try {
+        if (el && el.nodeType === 1) clearElement(el);
+      } catch (e) {
+        // keep clearing the rest
+      }
     }
     themedElements.clear();
   }
@@ -310,6 +546,35 @@
     if (!color) return false;
     const l = luminance(color);
     return currentMode === "light" ? true : l > 0.22;
+  }
+
+  // Luminance of the actual background behind `el`, used to choose a readable text
+  // color. Because ancestors are themed before their children and our overrides are
+  // applied inline-!important, an ancestor's *computed* background already reflects
+  // the real rendered result — whether our override won or a stubborn site rule did.
+  // Trusting it means text stays readable even when a background couldn't be themed.
+  function effectiveBgLum(el) {
+    let node = el;
+    let depth = 0;
+    while (node && node.nodeType === 1 && depth < 14) {
+      if (bgLumCache.has(node)) return bgLumCache.get(node);
+      let cs;
+      try {
+        cs = getComputedStyle(node);
+      } catch (e) {
+        break;
+      }
+      const bg = parseColor(cs.backgroundColor);
+      if (bg) {
+        const lum = luminance(bg);
+        bgLumCache.set(node, lum);
+        return lum;
+      }
+      if (node === document.body || node === document.documentElement) break;
+      node = node.parentElement;
+      depth += 1;
+    }
+    return luminance(hexToRgb(currentPalette.background));
   }
 
   function isTextEntry(el) {
@@ -484,7 +749,6 @@
       }
       return;
     }
-    if (isBrandCritical(el)) return;
 
     let cs;
     try {
@@ -503,12 +767,27 @@
     }
 
     const bg = parseColor(cs.backgroundColor);
+    const gradient = hasGradient(cs);
     const bgMode = backgroundImageMode(cs);
     setBackgroundImageMode(el, bgMode);
 
-    if (shouldRewriteBackground(bg)) {
+    if (
+      gradient &&
+      currentSettings.mediaMode !== "strict" &&
+      !nestedTextEntry &&
+      !isNestedControlDecoration(el)
+    ) {
+      // A decorative CSS gradient carries color we don't otherwise rewrite; drop it
+      // and lay down a theme surface so forced text stays readable on top.
+      setOverride(el, ATTRS.bg, "--safedark-bg-override", backgroundFor(el, bg || { r: 255, g: 255, b: 255 }));
+      setBackgroundImageMode(el, "theme");
+      setInlineImportant(el, "background-image", "none");
+    } else if (shouldRewriteBackground(bg)) {
       if (nestedTextEntry || isNestedControlDecoration(el)) {
         setTransparentBackground(el);
+      } else if (isVivid(bg)) {
+        // Keep brand/semantic backgrounds (colored buttons, badges, alerts).
+        setOverride(el, ATTRS.bg, "--safedark-bg-override", adaptBrandBg(bg));
       } else if (isMostlyTextElement(el) && !isSurfaceShell(el, cs)) {
         setTransparentBackground(el);
       } else {
@@ -518,11 +797,26 @@
 
     const fg = parseColor(cs.color);
     if (fg) {
-      const color = el.matches && el.matches("a, a *") ? currentPalette.link : currentPalette.text;
-      setOverride(el, ATTRS.color, "--safedark-color-override", color);
+      if (el.matches && el.matches("a, a *")) {
+        setOverride(el, ATTRS.color, "--safedark-color-override", currentPalette.link);
+      } else if (isVivid(fg)) {
+        // Preserve semantic text color (syntax tokens, colored labels), shifting its
+        // lightness only as far as needed to stay readable on the themed background.
+        setOverride(el, ATTRS.color, "--safedark-color-override", ensureReadable(fg, effectiveBgLum(el)));
+      } else {
+        // Neutral text: pick whichever palette ink reads best on the effective bg, so
+        // text over a preserved light surface doesn't get forced to invisible light.
+        const bgLum = effectiveBgLum(el);
+        const useText =
+          contrastRatio(luminance(hexToRgb(currentPalette.text)), bgLum) >=
+          contrastRatio(luminance(hexToRgb(currentPalette.background)), bgLum)
+            ? currentPalette.text
+            : currentPalette.background;
+        setOverride(el, ATTRS.color, "--safedark-color-override", useText);
+      }
     }
 
-    if (hasVisibleBorder(cs)) {
+    if (hasVisibleBorder(cs) && !el.hasAttribute(ATTRS.transparentBg)) {
       setOverride(el, ATTRS.border, "--safedark-border-override", currentPalette.border);
     }
 
@@ -536,12 +830,35 @@
     }
   }
 
+  // Collect elements to theme in document order, descending into open shadow roots
+  // (which querySelectorAll cannot reach). Closed shadow roots are inaccessible and
+  // are skipped. Returns parents before children so contrast-aware text decisions
+  // can read already-themed ancestor backgrounds.
+  function gatherCandidates(start) {
+    const out = [];
+    const stack = [start];
+    while (stack.length && out.length < 30000) {
+      const node = stack.pop();
+      if (!node || node.nodeType !== 1) continue;
+      out.push(node);
+      const sr = node.shadowRoot;
+      if (sr) {
+        observeShadow(sr);
+        const sk = sr.children;
+        for (let i = sk.length - 1; i >= 0; i--) stack.push(sk[i]);
+      }
+      const ck = node.children;
+      for (let i = ck.length - 1; i >= 0; i--) stack.push(ck[i]);
+    }
+    return out;
+  }
+
   function themeTree(root) {
     if (!root) return;
     const start = root.nodeType === 1 ? root : document.documentElement;
-    if (!start || !start.querySelectorAll) return;
+    if (!start) return;
 
-    const candidates = [start, ...start.querySelectorAll("*")].slice(0, 20000);
+    const candidates = gatherCandidates(start);
     if (scanJob) {
       scanJob.candidates = scanJob.candidates.concat(candidates).slice(0, 30000);
     } else {
@@ -559,7 +876,11 @@
       while (scanJob && scanJob.index < scanJob.candidates.length) {
         const el = scanJob.candidates[scanJob.index];
         scanJob.index += 1;
-        themeElement(el);
+        try {
+          themeElement(el);
+        } catch (e) {
+          // Never let one element abort the whole pass — keep theming the rest.
+        }
         const now = performance.now ? performance.now() : Date.now();
         if (now - started > 14) break;
       }
@@ -585,10 +906,47 @@
     });
   }
 
+  // Re-theme the whole tree. Idempotent on already-correct elements (setProperty
+  // skips unchanged values), but crucially picks up elements whose *real* styles
+  // applied only after our first pass — e.g. a sidebar card whose `background:#fff`
+  // came from a stylesheet that hadn't loaded yet at document_start. Without this,
+  // such elements stay un-themed because a stylesheet load is not a DOM mutation.
+  let rescanTimer = null;
+  function rescanAll() {
+    if (!document.getElementById(STYLE_ID)) return; // theming not active right now
+    themeTree(document.documentElement);
+  }
+
+  function scheduleRescan(delay) {
+    if (rescanTimer) return;
+    rescanTimer = setTimeout(() => {
+      rescanTimer = null;
+      rescanAll();
+    }, delay || 200);
+  }
+
+  // The page's stylesheets are usually not applied at document_start, and may keep
+  // arriving (web fonts, async/route-loaded CSS). Re-scan as the page settles.
+  function scheduleSettleScans() {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", rescanAll, { once: true });
+    }
+    window.addEventListener(
+      "load",
+      () => {
+        rescanAll();
+        setTimeout(rescanAll, 300);
+        setTimeout(rescanAll, 1200);
+      },
+      { once: true }
+    );
+  }
+
   function retheme(settings) {
     currentSettings = NS.normalizeSettings(settings);
     currentPalette = NS.getThemePalette(currentSettings);
     currentMode = NS.getThemeMode(currentSettings);
+    bgLumCache = new WeakMap();
     scanJob = null;
     isApplying = true;
     try {
@@ -604,6 +962,22 @@
 
   function removeStyle() {
     stopObserver();
+    for (const mo of shadowObservers) {
+      try {
+        mo.disconnect();
+      } catch (e) {}
+    }
+    shadowObservers.length = 0;
+    for (const root of shadowRoots) {
+      try {
+        if (sharedSheet && Array.isArray(root.adoptedStyleSheets)) {
+          root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== sharedSheet);
+        }
+        const s = root.querySelector && root.querySelector("style[data-safedark]");
+        if (s) s.remove();
+      } catch (e) {}
+    }
+    shadowRoots.clear();
     scanJob = null;
     clearThemedElements();
     const el = document.getElementById(STYLE_ID);
@@ -616,7 +990,17 @@
       if (isApplying) return;
       for (const m of mutations) {
         for (const node of m.addedNodes) {
-          if (node.nodeType === 1) scanSoon(node);
+          if (node.nodeType !== 1) continue;
+          scanSoon(node);
+          // A newly added stylesheet restyles existing elements without mutating
+          // them, so a node-scoped scan misses it — trigger a full settle re-scan
+          // (covers SPA route CSS and late/async stylesheets).
+          if (node.matches && node.matches('link[rel~="stylesheet"], style')) {
+            if (node.tagName === "LINK") {
+              node.addEventListener("load", () => scheduleRescan(50), { once: true });
+            }
+            scheduleRescan(250);
+          }
         }
         if (m.type === "attributes" && m.target.nodeType === 1) {
           scanSoon(m.target);
@@ -645,6 +1029,7 @@
   // --- 1) Instant baseline (no white flash) ----------------------------------
   retheme(NS.DEFAULTS);
   startObserver();
+  scheduleSettleScans();
 
   // --- 2 & 3) Refine + live updates ------------------------------------------
   async function refresh() {
@@ -656,7 +1041,11 @@
     }
     const active = NS.shouldDarken(settings, location.hostname, new Date());
     if (active) {
-      retheme(NS.getEffectiveSettings(settings, location.hostname));
+      try {
+        retheme(NS.getEffectiveSettings(settings, location.hostname));
+      } catch (e) {
+        // A failed re-theme must not leave settings changes stuck until reload.
+      }
       startObserver();
     } else {
       removeStyle();

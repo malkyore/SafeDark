@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SafeDark iframe child</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #ffffff;
+        color: #1a1a1a;
+      }
+      .pad {
+        padding: 16px;
+      }
+      .card {
+        background: #f3f4f6;
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        padding: 12px;
+      }
+      a {
+        color: #1a56db;
+      }
+      button {
+        background: #16a34a;
+        color: #fff;
+        border: 0;
+        border-radius: 6px;
+        padding: 8px 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="pad">
+      <div class="card">
+        <p>I am a <strong>same-origin iframe</strong> (separate document).</p>
+        <p>Loaded via <code>&lt;iframe src&gt;</code>, not srcdoc.</p>
+        <p><a href="#">A link inside the iframe</a></p>
+        <button>Iframe button</button>
+      </div>
+    </div>
+  </body>
+</html>

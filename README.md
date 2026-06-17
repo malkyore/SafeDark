@@ -83,11 +83,41 @@ web-ext run      # launches Firefox with the extension loaded
 web-ext lint     # checks for AMO / Manifest issues
 ```
 
-## Known limitations (v1)
+## What the color engine handles
+
+- **Contrast-aware text.** Text color is chosen against the background it will
+  actually sit on, so transparent elements over a preserved light surface don't get
+  forced to invisible light-on-light.
+- **Semantic color preservation.** Vivid colors (colored buttons, status badges,
+  alerts, diff add/del, syntax-highlight tokens) keep their hue and are only nudged
+  in lightness to stay readable — instead of being flattened to one neutral color.
+- **CSS gradients.** Decorative `linear`/`radial`/`conic` gradients (which carry color
+  but no `background-color`) are neutralized to a theme surface so text on top stays
+  readable.
+- **Open shadow DOM.** The scan descends into open shadow roots and injects the
+  theme's rules there (via `adoptedStyleSheets`), so web-component-based sites get
+  themed too.
+
+## Known limitations
 
 - Sites that are *already* dark may still be restyled — add them to the blocklist
   ("Disable here").
-- Inline `<svg>` icons are treated as media and skipped, so some icons may keep their
-  original light-site color.
+- **Closed** shadow roots are inaccessible to extensions and are not themed.
+- `::before` / `::after` pseudo-element backgrounds can't be rewritten per-element;
+  use a per-site CSS fixup if a decorative pseudo needs adjusting.
+- `srcdoc` iframes (`about:srcdoc`) may not be matched by the content script.
+- Inline `<svg>` that isn't classified as a small icon is treated as media and
+  skipped, so some illustrations keep their original color.
 - The engine reads computed styles from the live page, but it does not fetch remote
   stylesheets or make network requests.
+
+## Testing
+
+`test/torture.html` packs every theming failure class onto one page, each section
+labelled with the correct ("PASS =") result. Serve it over http and load with the
+extension on:
+
+```sh
+cd test && python3 -m http.server 8000
+# visit http://localhost:8000/torture.html, toggle with Alt+Shift+D to compare
+```
