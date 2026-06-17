@@ -13,8 +13,9 @@ or use the page's "Download diagnostic.json" button.
 Everything is generated **entirely locally** (no network) when a user hits a page that
 SafeDark renders incorrectly. The screenshots are of the visible viewport only (CSS px),
 so they line up 1:1 with each problem's viewport-relative `rect`. The JSON captures
-**structure and colors only** — never page text, input values, query strings, or other
-personal data — so it is safe for users to attach to a bug report.
+**structure, colors, and obfuscated text previews only** — never raw page text, input
+values, query strings, or other personal data — so it is safe for users to attach to a
+bug report.
 
 The generator lives in `collectDiagnostics()` in
 [src/popup/popup.js](src/popup/popup.js). The theming engine it diagnoses lives in
@@ -58,6 +59,9 @@ context.
 | `elementsScanned` | number | How many elements the scan visited (incl. shadow DOM + same‑origin iframes). |
 | `lowContrastCount` | number | Length of `problems` (capped at 60). |
 | `problems` | array | Hard‑to‑read elements — see §6. |
+| `renderSummary` | object | Counts of text-bearing elements, hidden/covered/zero-rect text, low-opacity text, and SafeDark attributes found during the scan. Useful when content disappears rather than merely losing contrast. |
+| `renderSamples` | array | Privacy-safe samples of text-bearing elements, with obfuscated text previews, computed styles, rectangles, SafeDark attributes, nearest SafeDark ancestor, and center-point cover checks. |
+| `offState` | object \| null | If SafeDark was active, comparable diagnostics collected after temporarily disabling SafeDark for the off screenshot. Includes `pageRootBackground`, `lowContrastCount`, `problems`, `renderSummary`, and `renderSamples`. |
 
 ## 3. `settings` object
 
@@ -103,8 +107,9 @@ over‑flagging.
   **path** is scrambled.
 - **Never scrambled:** `color`, `effectiveBackground`, `contrast`, `safedarkAttrs`,
   `safedarkInline`, `rect`, `settings`, and all top‑level color/luminance fields — the
-  whole diagnostic signal. **A scrambled report is still fully usable for fixing color
-  bugs.**
+  whole diagnostic signal. `renderSamples[].text.preview` is always obfuscated, even in
+  a full report; it is only for matching examples across ON/OFF samples. **A scrambled
+  report is still fully usable for fixing color bugs.**
 
 > When `privacy.scrambled` is `true`, treat `el.id`, `el.class`, `url`, `title`, and
 > `backgroundImage` as opaque identity tokens, not literal strings.
@@ -162,7 +167,29 @@ The engine marks every element it changes with attributes; their presence in
 | `data-safedark-transparent-bg` | …to make its background transparent (text element / nested control). |
 | `data-safedark-bg-image` | …to `tint`/`dim`/`theme` (remove) a background image or gradient. |
 
-## 8. Worked example
+## 8. `renderSamples[]` element schema
+
+`problems[]` only captures low-contrast direct text. `renderSamples[]` captures broader
+text-bearing elements so reports can diagnose missing rows, clipped content, overlays,
+unexpected `display:none`, opacity/filter issues, or CSS-variable/layout collisions.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `context` | `"main"` \| `"iframe"` | Which document the sample came from. |
+| `el` | object | Same descriptor as `problems[].el`; id/class may be scrambled. |
+| `text.length` | number | Character count of normalized text content. |
+| `text.words` | number | Approximate word count. |
+| `text.preview` | string | Always-obfuscated, same-shape text preview. Useful only for matching examples across ON/OFF samples. |
+| `rect` | `{x,y,w,h}` | Viewport-relative bounding box. |
+| `contrast` | number | Contrast of computed text color against nearest opaque background. |
+| `effectiveBackground` | string | Nearest opaque rendered background. |
+| `style` | object | Computed display/visibility/opacity/position/z-index/overflow/pointer-events/font/color/background/filter/transform/clip state. |
+| `safedarkAttrs` | string[] | SafeDark attributes on this element. |
+| `safedarkInline` | object | Inline `!important` properties SafeDark wrote on this element. |
+| `nearestSafedarkAncestor` | object \| null | Closest ancestor with SafeDark attributes and its inline overrides. |
+| `coveredBy` | object \| null | Element at the sample's center point if it is not this element or a descendant. Non-null suggests an overlay/stacking issue. |
+
+## 9. Worked example
 
 (Shown with `privacy.scrambled: false` so the `class` is readable; a shared report
 would normally have it scrambled.)
@@ -201,7 +228,7 @@ a missed background). Light text on white = `contrast 1.06` (invisible). Fix: en
 card's background override wins the cascade (inline `!important`) so the surface goes
 dark; the conservative text rule then keeps the light text correct.
 
-## 9. Versioning
+## 10. Versioning
 
 `safedarkDiagnostic` is the schema version. Add fields freely (consumers should ignore
 unknown keys); bump the integer only on a breaking change and document it here.

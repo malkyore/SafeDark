@@ -734,6 +734,57 @@
     themedElements.add(el);
   }
 
+  function applyTextColor(el, cs) {
+    const fg = parseColor(cs.color);
+    if (!fg) return;
+
+    if (el.matches && el.matches("a, a *")) {
+      setOverride(el, ATTRS.color, "--safedark-color-override", currentPalette.link);
+      return;
+    }
+
+    const bgLum = effectiveBgLum(el);
+    // Only recolor text that is NOT already readable on its themed background.
+    // Leaving already-readable text untouched is what keeps sites that are
+    // *already dark* working: their light-on-dark text stays as the site made
+    // it, instead of being flipped into the background color (invisible).
+    if (contrastRatio(luminance(fg), bgLum) >= 4.5) return;
+
+    if (isVivid(fg)) {
+      // Preserve a semantic hue (syntax token, colored label); only shift its
+      // lightness far enough to become readable.
+      setOverride(el, ATTRS.color, "--safedark-color-override", ensureReadable(fg, bgLum));
+      return;
+    }
+
+    // Neutral text: pick whichever palette ink contrasts best with the bg.
+    const useText =
+      contrastRatio(luminance(hexToRgb(currentPalette.text)), bgLum) >=
+      contrastRatio(luminance(hexToRgb(currentPalette.background)), bgLum)
+        ? currentPalette.text
+        : currentPalette.background;
+    setOverride(el, ATTRS.color, "--safedark-color-override", useText);
+  }
+
+  function auditTextColors(candidates) {
+    bgLumCache = new WeakMap();
+    isApplying = true;
+    try {
+      for (const el of candidates) {
+        if (!el || el.nodeType !== 1 || isMedia(el) || (el.matches && el.matches("svg"))) continue;
+        let cs;
+        try {
+          cs = getComputedStyle(el);
+        } catch (e) {
+          continue;
+        }
+        applyTextColor(el, cs);
+      }
+    } finally {
+      isApplying = false;
+    }
+  }
+
   function sanitizeFixupCss(css) {
     return String(css || "")
       .replace(/@import[^;]+;?/gi, "")
@@ -795,33 +846,7 @@
       }
     }
 
-    const fg = parseColor(cs.color);
-    if (fg) {
-      if (el.matches && el.matches("a, a *")) {
-        setOverride(el, ATTRS.color, "--safedark-color-override", currentPalette.link);
-      } else {
-        const bgLum = effectiveBgLum(el);
-        // Only recolor text that is NOT already readable on its themed background.
-        // Leaving already-readable text untouched is what keeps sites that are
-        // *already dark* working: their light-on-dark text stays as the site made
-        // it, instead of being flipped into the background color (invisible).
-        if (contrastRatio(luminance(fg), bgLum) < 4.5) {
-          if (isVivid(fg)) {
-            // Preserve a semantic hue (syntax token, colored label); only shift its
-            // lightness far enough to become readable.
-            setOverride(el, ATTRS.color, "--safedark-color-override", ensureReadable(fg, bgLum));
-          } else {
-            // Neutral text: pick whichever palette ink contrasts best with the bg.
-            const useText =
-              contrastRatio(luminance(hexToRgb(currentPalette.text)), bgLum) >=
-              contrastRatio(luminance(hexToRgb(currentPalette.background)), bgLum)
-                ? currentPalette.text
-                : currentPalette.background;
-            setOverride(el, ATTRS.color, "--safedark-color-override", useText);
-          }
-        }
-      }
-    }
+    applyTextColor(el, cs);
 
     if (hasVisibleBorder(cs) && !el.hasAttribute(ATTRS.transparentBg)) {
       setOverride(el, ATTRS.border, "--safedark-border-override", currentPalette.border);
@@ -899,7 +924,9 @@
     if (scanJob.index < scanJob.candidates.length) {
       requestAnimationFrame(processScanJob);
     } else {
+      const candidates = scanJob.candidates;
       scanJob = null;
+      auditTextColors(candidates);
     }
   }
 

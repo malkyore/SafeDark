@@ -52,38 +52,6 @@
     const shadowColor =
       mode === "light" ? "rgba(60, 45, 25, 0.18)" : "rgba(0, 0, 0, 0.55)";
     const selectionFg = mode === "light" ? p.background : p.text;
-    const cssVars = [
-      "--background",
-      "--background-color",
-      "--bg",
-      "--body-bg",
-      "--page-bg",
-      "--surface",
-      "--card-bg",
-      "--panel-bg",
-      "--color-bg",
-      "--color-background",
-      "--text",
-      "--text-color",
-      "--color-text",
-      "--foreground",
-      "--link-color",
-      "--accent",
-      "--accent-color",
-      "--border",
-      "--border-color",
-    ];
-    const cssVarRules = cssVars
-      .map((name) => {
-        let value = p.surface;
-        if (/text|foreground/.test(name)) value = p.text;
-        else if (/link|accent/.test(name)) value = p.link;
-        else if (/border/.test(name)) value = p.border;
-        else if (/body|page|background$|color-background/.test(name)) value = p.background;
-        return `  ${name}: ${value} !important;`;
-      })
-      .join("\n");
-
     return [
       "/* SafeDark: force a theme palette without filtering media */",
       ":root {",
@@ -97,7 +65,6 @@
       `  --safedark-link: ${p.link};`,
       `  --safedark-border: ${p.border};`,
       `  --safedark-shadow: ${shadowColor};`,
-      cssVarRules,
       "}",
       "html, body {",
       "  background-color: var(--safedark-page-bg) !important;",
@@ -140,7 +107,7 @@
       "[data-safedark-bg-image='theme'] {",
       "  background-image: none !important;",
       "}",
-      "input:not([type='image']), textarea, select, button {",
+      "input:not([type='image']), textarea, select {",
       "  background-color: var(--safedark-control) !important;",
       "  color: var(--safedark-text) !important;",
       "  border-color: var(--safedark-border) !important;",

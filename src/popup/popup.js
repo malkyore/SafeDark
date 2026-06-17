@@ -38,8 +38,8 @@
   // self-contained — it can't reference anything in the popup's scope. It walks the
   // page (including open shadow roots and same-origin iframes), flags text whose
   // contrast against its background is too low to read, and saves a LOCAL JSON file.
-  // Deliberately captures only structure + colors — never page text, input values,
-  // URLs with query strings, or anything personally identifying.
+  // Deliberately captures only structure, colors, and obfuscated text previews —
+  // never raw page text, input values, URLs with query strings, or secrets.
   function collectDiagnostics(meta, scramble) {
     // --- privacy: detect & (optionally) scramble identifying strings ----------
     // Only a few captured fields can hold personal data (URL path, title, element
@@ -160,10 +160,104 @@
         class: clean((typeof el.className === "string" ? el.className : "").trim().slice(0, 120)),
       };
     }
+    function textPreview(el) {
+      var text = String(el.textContent || "").replace(/\s+/g, " ").trim();
+      if (!text) return "";
+      note(detectPII(text));
+      return scrambleString(text.slice(0, 96));
+    }
+    function textStats(el) {
+      var text = String(el.textContent || "").replace(/\s+/g, " ").trim();
+      return {
+        length: text.length,
+        words: text ? text.split(/\s+/).length : 0,
+        preview: textPreview(el),
+      };
+    }
+    function hasAnyText(el) {
+      return String(el.textContent || "").trim().length > 0;
+    }
+    function hasTextChildElement(el) {
+      for (var i = 0; i < el.children.length; i++) {
+        if (hasAnyText(el.children[i])) return true;
+      }
+      return false;
+    }
+    function isUsefulTextSample(el) {
+      if (!hasAnyText(el)) return false;
+      if (hasDirectText(el)) return true;
+      return el.children.length > 0 && el.children.length <= 3 && !hasTextChildElement(el);
+    }
+    function attrCount(summary, attrs) {
+      for (var i = 0; i < attrs.length; i++) {
+        summary.safedarkAttrCounts[attrs[i]] = (summary.safedarkAttrCounts[attrs[i]] || 0) + 1;
+      }
+    }
+    function styleSnapshot(cs) {
+      return {
+        display: cs.display,
+        visibility: cs.visibility,
+        opacity: cs.opacity,
+        position: cs.position,
+        zIndex: cs.zIndex,
+        overflow: cs.overflow,
+        pointerEvents: cs.pointerEvents,
+        fontSize: cs.fontSize,
+        lineHeight: cs.lineHeight,
+        color: cs.color,
+        backgroundColor: cs.backgroundColor,
+        backgroundImage: cs.backgroundImage !== "none" ? cleanBgImage(cs.backgroundImage.slice(0, 160)).slice(0, 120) : "none",
+        filter: cs.filter !== "none" ? cs.filter.slice(0, 80) : "none",
+        transform: cs.transform !== "none" ? cs.transform.slice(0, 80) : "none",
+        clipPath: cs.clipPath !== "none" ? cs.clipPath.slice(0, 80) : "none",
+      };
+    }
+    function elementAtCenter(el, rect) {
+      var doc = el.ownerDocument || document;
+      var win = doc.defaultView || window;
+      var x = Math.max(0, Math.min(win.innerWidth - 1, rect.left + rect.width / 2));
+      var y = Math.max(0, Math.min(win.innerHeight - 1, rect.top + rect.height / 2));
+      try {
+        return doc.elementFromPoint(x, y);
+      } catch (e) {
+        return null;
+      }
+    }
+    function coverInfo(el, rect) {
+      if (rect.width < 1 || rect.height < 1) return null;
+      var top = elementAtCenter(el, rect);
+      if (!top || top === el || el.contains(top)) return null;
+      return {
+        el: describe(top),
+        safedarkAttrs: safedarkAttrs(top),
+      };
+    }
+    function nearestSafedarkAncestor(el) {
+      var node = el.parentElement, depth = 0;
+      while (node && node.nodeType === 1 && depth < 8) {
+        var attrs = safedarkAttrs(node);
+        if (attrs.length) return { depth: depth + 1, el: describe(node), safedarkAttrs: attrs, safedarkInline: safedarkInline(node) };
+        node = node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+        depth++;
+      }
+      return null;
+    }
 
     var problems = [];
+    var renderSamples = [];
+    var renderSummary = {
+      textElements: 0,
+      directTextElements: 0,
+      sampledTextElements: 0,
+      zeroRectTextElements: 0,
+      hiddenTextElements: 0,
+      lowOpacityTextElements: 0,
+      coveredTextElements: 0,
+      safedarkAttrCounts: {},
+    };
     var scanned = 0;
     var MAX = 60;
+    var MAX_RENDER_SAMPLES = 120;
 
     function scanRoot(root, context) {
       var stack = [root];
@@ -178,17 +272,46 @@
         var ck = node.children;
         for (var j = ck.length - 1; j >= 0; j--) stack.push(ck[j]);
 
-        if (problems.length >= MAX || !hasDirectText(node)) continue;
+        var nodeAttrs = safedarkAttrs(node);
+        if (nodeAttrs.length) attrCount(renderSummary, nodeAttrs);
+
+        var hasDirect = hasDirectText(node);
+        var usefulSample = isUsefulTextSample(node);
+        if (usefulSample) renderSummary.textElements++;
+        if (hasDirect) renderSummary.directTextElements++;
+
         var cs;
         try { cs = getComputedStyle(node); } catch (e) { continue; }
+        if (usefulSample && (cs.visibility === "hidden" || cs.display === "none")) renderSummary.hiddenTextElements++;
+        if (usefulSample && parseFloat(cs.opacity) < 0.2) renderSummary.lowOpacityTextElements++;
         if (cs.visibility === "hidden" || cs.display === "none" || parseFloat(cs.opacity) === 0) continue;
         var fg = parseRGB(cs.color);
         if (!fg || fg.a < 0.1) continue;
         var rect;
         try { rect = node.getBoundingClientRect(); } catch (e) { continue; }
+        if (usefulSample && (rect.width < 4 || rect.height < 4)) renderSummary.zeroRectTextElements++;
         if (rect.width < 4 || rect.height < 4) continue;
         var bg = effectiveBg(node);
         var ratio = contrast(lum(fg), lum(bg));
+        var coveredBy = usefulSample ? coverInfo(node, rect) : null;
+        if (coveredBy) renderSummary.coveredTextElements++;
+        if (usefulSample && renderSamples.length < MAX_RENDER_SAMPLES) {
+          renderSummary.sampledTextElements++;
+          renderSamples.push({
+            context: context,
+            el: describe(node),
+            text: textStats(node),
+            rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) },
+            contrast: Math.round(ratio * 100) / 100,
+            effectiveBackground: rgbStr(bg),
+            style: styleSnapshot(cs),
+            safedarkAttrs: nodeAttrs,
+            safedarkInline: safedarkInline(node),
+            nearestSafedarkAncestor: nearestSafedarkAncestor(node),
+            coveredBy: coveredBy,
+          });
+        }
+        if (problems.length >= MAX || !hasDirect) continue;
         if (ratio < 3.0) {
           problems.push({
             context: context,
@@ -197,7 +320,7 @@
             effectiveBackground: rgbStr(bg),
             contrast: Math.round(ratio * 100) / 100,
             backgroundImage: cs.backgroundImage !== "none" ? cleanBgImage(cs.backgroundImage.slice(0, 160)).slice(0, 120) : "none",
-            safedarkAttrs: safedarkAttrs(node),
+            safedarkAttrs: nodeAttrs,
             safedarkInline: safedarkInline(node),
             rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) },
           });
@@ -239,6 +362,8 @@
       elementsScanned: scanned,
       lowContrastCount: problems.length,
       problems: problems,
+      renderSummary: renderSummary,
+      renderSamples: renderSamples,
     };
 
     // Returned to the popup (via executeScript), which bundles it together with the
@@ -573,6 +698,20 @@ pre { margin:0; padding:14px; background:#0e1014; color:#cfe; overflow:auto; max
 </html>`;
   }
 
+  function comparableDiagnostics(report) {
+    if (!report) return null;
+    return {
+      safedarkActive: report.safedarkActive,
+      pageRootBackground: report.pageRootBackground,
+      pageRootBackgroundLuminance: report.pageRootBackgroundLuminance,
+      elementsScanned: report.elementsScanned,
+      lowContrastCount: report.lowContrastCount,
+      problems: report.problems || [],
+      renderSummary: report.renderSummary || null,
+      renderSamples: report.renderSamples || [],
+    };
+  }
+
   async function reportPage() {
     els.reportStatus.classList.remove("warn");
     els.reportStatus.textContent = "Capturing…";
@@ -621,6 +760,13 @@ pre { margin:0; padding:14px; background:#0e1014; color:#cfe; overflow:auto; max
         await browser.tabs.sendMessage(tab.id, { type: "safedark:capture-revert" });
         await delay(140); // let all frames repaint before the grab
         offShot = await captureViewport(tab.windowId);
+        const offResults = await browser.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: collectDiagnostics,
+          args: [meta, scramble],
+        });
+        const offReport = offResults && offResults[0] && offResults[0].result;
+        if (offReport) report.offState = comparableDiagnostics(offReport);
         await browser.tabs.sendMessage(tab.id, { type: "safedark:capture-restore" });
         reverted = false;
       }
